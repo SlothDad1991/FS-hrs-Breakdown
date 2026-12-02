@@ -388,6 +388,7 @@ document.addEventListener('keydown',e=>{
 });
 window.addEventListener('beforeunload',e=>{if(DIRTY){e.preventDefault();e.returnValue=''}});
 function doPrint(tip){
+  printSrc=tip?'pdf button':'print button';
   const old=document.title;
   document.title=document.getElementById('title').value.trim()||'Field service hours';
   const back=()=>{document.title=old;window.removeEventListener('afterprint',back)};
@@ -399,10 +400,10 @@ document.getElementById('infoClear').onclick=()=>{INFO={name:'',date:todayStr(),
 document.getElementById('print').onclick=()=>doPrint(false);
 document.getElementById('pdf').onclick=()=>doPrint(true);
 document.getElementById('reset').onclick=()=>{
-  ask('Clear the job title, notes and every day? Your name and date are kept. This cannot be undone.','Clear all').then(ok=>{if(!ok)return;S={title:'',notes:'',days:[blank()]};document.getElementById('title').value='';render();save()});
+  ask('Clear the job title, notes and every day? Your name and date are kept. This cannot be undone.','Clear all').then(ok=>{if(!ok)return;track('clear all');S={title:'',notes:'',days:[blank()]};document.getElementById('title').value='';render();save()});
 };
 document.getElementById('copy').onclick=()=>{
-  const r=calc();
+  const r=calc();track('copy summary');
   let out=(S.title||'Field service breakdown hours')+'\n\n';
   S.days.forEach((d,i)=>{
     if(d.type==='con'){out+=`${d.label||'Day '+(i+1)} (${TYPES.con})${d.desc?': '+d.desc:''}\n\n`;return}
@@ -435,12 +436,12 @@ document.getElementById('save').onclick=async()=>{
     try{
       const h=await window.showSaveFilePicker({suggestedName:name+'.html',types:[{description:'Field service hours job',accept:{'text/html':['.html']}}]});
       const w=await h.createWritable();await w.write(blob);await w.close();
-      setDirty(false);toast('Saved '+h.name);return;
+      setDirty(false);track('save');toast('Saved '+h.name);return;
     }catch(err){if(err&&err.name==='AbortError')return}
   }
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name+'.html';
   document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
-  setDirty(false);toast('Saved '+name+'.html');
+  setDirty(false);track('save');toast('Saved '+name+'.html');
 };
 document.getElementById('open').onclick=()=>document.getElementById('file').click();
 const PDFJS='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -467,7 +468,7 @@ function fromPdfText(t){
 function applyJob(d,name){
   S=fromData(d);
   if(d.info){setInfo(d.info);saveInfo();showInfo()}
-  document.getElementById('title').value=S.title;render();save();setDirty(false);toast('Opened '+name);
+  document.getElementById('title').value=S.title;render();save();setDirty(false);track('open file',{fileType:/\.pdf$/i.test(name)?'pdf':'html'});toast('Opened '+name);
 }
 async function openPdf(fl){
   toast('Reading PDF...');
@@ -484,6 +485,7 @@ function syncPrint(){
   document.getElementById('pdfdata').textContent='FSHB1START'+b64u(JSON.stringify({title:S.title,notes:S.notes||'',days:S.days,info:INFO}))+'FSHB1END';
 }
 window.addEventListener('beforeprint',syncPrint);
+window.addEventListener('beforeprint',()=>{track(printSrc==='pdf button'?'pdf':'print',{via:printSrc||'browser menu or Ctrl+P'});printSrc=''});
 window.addEventListener('afterprint',()=>{document.getElementById('pdfdata').textContent=''});
 document.getElementById('file').onchange=e=>{
   const fl=e.target.files[0];e.target.value='';if(!fl)return;
@@ -494,7 +496,7 @@ document.getElementById('file').onchange=e=>{
       let txt=rd.result;
       if(/\.html?$/i.test(fl.name))txt=new DOMParser().parseFromString(txt,'text/html').getElementById('saved-data').textContent;
       const d=JSON.parse(txt);S=fromData(d);if(d.info){setInfo(d.info);saveInfo();showInfo()}
-      document.getElementById('title').value=S.title;render();save();setDirty(false);toast('Opened '+fl.name);
+      document.getElementById('title').value=S.title;render();save();setDirty(false);track('open file',{fileType:/\.pdf$/i.test(fl.name)?'pdf':'html'});toast('Opened '+fl.name);
     }catch(err){toast('That file could not be opened. Choose a job saved from this app.')}
   };
   rd.readAsText(fl);
@@ -559,11 +561,53 @@ document.addEventListener('keydown',e=>{
   const g=e.target.dataset&&e.target.dataset.grip;
   if(g&&(e.key==='ArrowUp'||e.key==='ArrowDown')){e.preventDefault();moveDay(g,e.key==='ArrowUp'?-1:1)}
 });
+/* Anonymous usage log. Sends counts and totals only: no names, titles, descriptions, notes or device IDs. */
+const TRACK_URL='https://script.google.com/macros/s/AKfycbwbF5ge_1rZsiCEngjSz5dsB8lBGRK9bLZZfrppkqAbxpz48mjWrVHXkxYdp6PsiCNq1w/exec';
+const TKEY='fshb.track';
+function usage(ev,extra){
+  const o={event:ev,clientTime:new Date().toISOString(),savedCopy:EMB?'yes':'no',days:S.days.length,
+    outageDays:0,nonOutageDays:0,contractorDays:0,prepDays:0,dayWorkDays:0,nightWorkDays:0,
+    daysWithDescription:0,hasNotes:(S.notes||'').trim()?'yes':'no',rowsUsingGSW:0,vehicleRows:0};
+  S.days.forEach(d=>{
+    o[{outage:'outageDays',non:'nonOutageDays',con:'contractorDays'}[d.type]]++;
+    if((d.desc||'').trim())o.daysWithDescription++;
+    if(d.type==='con')return;
+    o[{prep:'prepDays',day:'dayWorkDays',night:'nightWorkDays'}[d.mode]||'dayWorkDays']++;
+    vis(d).forEach(r=>{if(n(d.rows[r.k][1])>0)o.rowsUsingGSW++});
+    o.vehicleRows+=d.vehicles.length;
+  });
+  const r=calc();
+  Object.assign(o,{workHrs:+r.work.toFixed(2),standDownHrs:+r.stand.toFixed(2),totalHrs:+r.tot.toFixed(2),plus10Hrs:+r.plus.toFixed(2)});
+  vehTotals().forEach(([k,h])=>{o['veh '+k]=+h.toFixed(2)});
+  return Object.assign(o,extra||{});
+}
+function tq(){try{return JSON.parse(localStorage.getItem(TKEY))||[]}catch(e){return []}}
+function tqSet(q){try{localStorage.setItem(TKEY,JSON.stringify(q.slice(-200)))}catch(e){}}
+let flushing=false;
+async function flushTrack(){
+  if(!TRACK_URL||flushing)return;flushing=true;
+  try{
+    let q=tq();
+    while(q.length){
+      await fetch(TRACK_URL,{method:'POST',mode:'no-cors',keepalive:true,headers:{'Content-Type':'text/plain'},body:JSON.stringify(q[0])});
+      q=tq();q.shift();tqSet(q);
+    }
+  }catch(e){}finally{flushing=false}
+}
+function track(ev,extra){
+  if(!TRACK_URL)return;
+  try{const q=tq();q.push(usage(ev,extra));tqSet(q)}catch(e){}
+  flushTrack();
+}
+window.addEventListener('online',flushTrack);
+let printSrc='';
+
 load();
 if(!INFO_SET)loadInfo();
 showInfo();
 document.getElementById('title').value=S.title||'';
 render();
+track('form opened');
 </script>
 </body>
 </html>
