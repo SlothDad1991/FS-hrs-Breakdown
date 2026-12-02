@@ -564,8 +564,10 @@ document.addEventListener('keydown',e=>{
 /* Anonymous usage log. Sends counts and totals only: no names, titles, descriptions, notes or device IDs. */
 const TRACK_URL='https://script.google.com/macros/s/AKfycbwbF5ge_1rZsiCEngjSz5dsB8lBGRK9bLZZfrppkqAbxpz48mjWrVHXkxYdp6PsiCNq1w/exec';
 const TKEY='fshb.track';
+/* New random code each time the form is opened (not saved anywhere), so an open can be linked to its saves and prints. */
+const SESSION=Math.random().toString(36).slice(2,10)+Date.now().toString(36).slice(-4);
 function usage(ev,extra){
-  const o={event:ev,clientTime:new Date().toISOString(),savedCopy:EMB?'yes':'no',days:S.days.length,
+  const o={event:ev,session:SESSION,clientTime:new Date().toISOString(),savedCopy:EMB?'yes':'no',days:S.days.length,
     outageDays:0,nonOutageDays:0,contractorDays:0,prepDays:0,dayWorkDays:0,nightWorkDays:0,
     daysWithDescription:0,hasNotes:(S.notes||'').trim()?'yes':'no',rowsUsingGSW:0,vehicleRows:0};
   S.days.forEach(d=>{
