@@ -157,6 +157,8 @@ dialog p{margin:0 0 18px;font-size:15px}
   .ptxt{display:block;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.45}
   .dh .ptxt{font-weight:600;font-size:15px;padding:6px 8px}
   #notesPrint{margin-top:6px;padding:8px 0}
+  /* No dropdown arrows on printouts; the boxes stay */
+  select{-webkit-appearance:none;appearance:none;padding-right:8px}
 }
 </style>
 </head>
@@ -310,7 +312,7 @@ function render(){
     ${vehHtml(d)}
     <div class="df">
       ${d.type==='con'?'<span></span>':`<button class="btn vadd" data-addveh="${d.id}">Add vehicle</button>`}
-      <button class="link del" data-del="${d.id}">Delete day</button>
+      <span><button class="link" data-dup="${d.id}">Duplicate day</button> <button class="link del" data-del="${d.id}">Delete day</button></span>
     </div>
   </article>`).join('')+`<button class="add" id="addDay">Add another day</button>`;
   calc();showNotes();document.querySelectorAll('[data-desc]').forEach(grow);
@@ -384,6 +386,13 @@ document.addEventListener('click',e=>{
     const a=document.querySelectorAll(`[data-vt="${d.id}"]`);if(a.length)a[a.length-1].focus()}
   else if(ds.vrm){find(ds.vrm).vehicles.splice(+ds.vi,1);render();save()}
   else if(ds.copy){const d=find(ds.copy);d.rows[ds.key]=[...d.rows.day];render();save()}
+  else if(ds.dup){
+    const i=S.days.findIndex(d=>d.id==ds.dup);if(i<0)return;
+    const c=JSON.parse(JSON.stringify(S.days[i]));c.id=uid++;
+    if(c.label)c.label=(c.label+' (copy)').slice(0,40);
+    S.days.splice(i+1,0,c);render();save();toast('Day duplicated');
+    const el=document.querySelector(`.day[data-id="${c.id}"]`);if(el)el.scrollIntoView({block:'nearest',behavior:'smooth'});
+  }
   else if(ds.del){ask('Delete this day and its hours?','Delete day').then(ok=>{if(!ok)return;S.days=S.days.filter(d=>d.id!=ds.del);if(!S.days.length)S.days.push(blank());render();save()})}
 });
 document.addEventListener('keydown',e=>{
