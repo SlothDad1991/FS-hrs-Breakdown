@@ -70,8 +70,6 @@ body.dragging-body{user-select:none;-webkit-user-select:none;cursor:grabbing}
 td.lbl .cp{display:block;margin-top:3px;background:none;border:1px solid var(--line);border-radius:5px;padding:1px 8px;font-size:11px;color:var(--mute);cursor:pointer}
 td.lbl .cp:hover{border-color:var(--con);color:var(--con)}
 td.tot{text-align:right;font-weight:600;font-variant-numeric:tabular-nums;width:90px;padding-right:8px}
-tr.ot td.lbl{color:#b45309}
-@media (prefers-color-scheme:dark){tr.ot td.lbl{color:#f0a64a}}
 .df{display:flex;gap:8px;justify-content:space-between;padding:0 16px 14px;flex-wrap:wrap}
 .link{background:none;border:0;color:var(--mute);cursor:pointer;font-size:13px;padding:4px 2px;text-decoration:underline}
 .link:hover{color:var(--ink)}
@@ -202,6 +200,10 @@ dialog p{margin:0 0 18px;font-size:15px}
     <div class="row"><span>GSW hrs</span><b id="cGSW">0</b></div>
     <p class="note">For reference only. Not added to the job totals and not printed.</p>
   </aside>
+  <aside class="vtot" id="rTot" aria-label="Internal resources" hidden>
+    <h2>Internal resources</h2>
+    <div id="rRows"></div>
+  </aside>
   <aside class="vtot" id="vTot" aria-label="Vehicle hours" hidden>
     <h2>Vehicle hours</h2>
     <div id="vRows"></div>
@@ -236,13 +238,22 @@ const ROWS=[
 const TYPES={outage:'Outage day',non:'Non outage',con:'Contractor work'};
 const MODES={prep:{l:'Prep',rows:['prep']},day:{l:'Day work',rows:['day']},night:{l:'Night work',rows:['stand','day','sleep']}};
 const vis=d=>(MODES[d.mode]||MODES.day).rows.map(k=>ROWS.find(r=>r.k===k));
-const VEHICLES=['EWP','Tipper','Crane','Light Vehicle','Light Trailer','Heavy Trailer','Techmark'];
+const VEHICLES=['EWP','Tipper','Crane','Light Vehicle','Light Trailer','Heavy Trailer','Techmark','Bull Winch'];
+const INTERNAL=['TSWE','TF Workshop','Recloser Workshop'];
+/* Two lists per day that work the same way: internal resources (shown first) and vehicles.
+   Internal resources are a count only (no hours). Neither is added to the job totals; each has its own totals box. */
+const LISTS={
+  resources:{opts:INTERNAL,name:'Internal resource',pick:'Select resource',add:'Add internal resource',box:'rTot',rows:'rRows',heading:'Internal resources',log:'res ',noHours:true},
+  vehicles:{opts:VEHICLES,name:'Vehicle',pick:'Select vehicle',add:'Add vehicle',box:'vTot',rows:'vRows',heading:'Vehicle hours',log:'veh '}
+};
+const LIST_ORDER=['resources','vehicles'];
+const lineVal=(l,v)=>LISTS[l].noHours?n(v.qty):vrt(v);
 const NOTYPE='No type selected';
 const vehType=t=>{t=String(t||'').slice(0,40);return t==='4X4'?'Light Vehicle':t};
 const KEY='fshb.v1';
 let uid=1, S={title:'',days:[]};
 
-const blank=()=>({id:uid++,type:'outage',label:'',mode:'day',desc:'',rows:{prep:['','','',''],stand:['','','',''],day:['','','',''],sleep:['','','','']},vehicles:[]});
+const blank=()=>({id:uid++,type:'outage',label:'',mode:'day',desc:'',rows:{prep:['','','',''],stand:['','','',''],day:['','','',''],sleep:['','','','']},resources:[],vehicles:[]});
 const n=v=>{const x=parseFloat(v);return isFinite(x)&&x>0?x:0};
 const rt=r=>n(r[0])*n(r[2])+n(r[1])*n(r[3]);
 const vrt=v=>n(v.qty)*n(v.hrs);
@@ -256,7 +267,9 @@ function fromData(d){
     b.mode=MODES[x.mode]?x.mode:(rv('stand')||rv('sleep')?'night':(rv('prep')&&!rv('day')?'prep':'day'));
     ROWS.forEach(r=>{const v=(x.rows&&x.rows[r.k])||[];b.rows[r.k]=[0,1,2,3].map(i=>v[i]==null?'':String(v[i]));
       if(v.length<4&&n(v[1])>0)b.rows[r.k][3]=b.rows[r.k][2]});
-    b.vehicles=(Array.isArray(x.vehicles)?x.vehicles:[]).map(v=>({type:vehType(v&&v.type),qty:v&&v.qty!=null?String(v.qty):'1',hrs:v&&v.hrs!=null?String(v.hrs):''}));return b});
+    const item=(v,ty)=>({type:ty,qty:v&&v.qty!=null?String(v.qty):'1',hrs:v&&v.hrs!=null?String(v.hrs):''});
+    b.vehicles=(Array.isArray(x.vehicles)?x.vehicles:[]).map(v=>item(v,vehType(v&&v.type)));
+    b.resources=(Array.isArray(x.resources)?x.resources:[]).map(v=>item(v,String((v&&v.type)||'').slice(0,40)));return b});
   return {title:String(d.title||''),notes:String(d.notes||'').slice(0,5000),days};
 }
 const todayStr=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
@@ -281,15 +294,18 @@ function rowHtml(d,r){
     [0,2,1,3].map(i=>`<td><input type="number" inputmode="decimal" enterkeyhint="next" min="0" step="any" aria-label="${r.l} ${['TSW','GSW','TSW hours','GSW hours'][i]}" data-d="${d.id}" data-k="${r.k}" data-i="${i}" value="${esc(v[i])}"></td>`).join('')+
     `<td class="tot" data-t="${d.id}-${r.k}">0</td></tr>`;
 }
-function vehHtml(d){
-  if(d.type==='con'||!d.vehicles.length)return '';
-  return `<div class="vehs"><div class="vh"><span>Vehicle</span><span>No.</span><span>Hrs</span><span>Total</span><span></span></div>`+d.vehicles.map((v,i)=>{
-    const opts=['',...VEHICLES,...(!v.type||VEHICLES.includes(v.type)?[]:[v.type])];
-    return `<div class="vr"><select data-vt="${d.id}" data-vi="${i}" aria-label="Vehicle type">${opts.map(o=>`<option value="${esc(o)}" ${o===v.type?'selected':''}>${esc(o||'Select vehicle')}</option>`).join('')}</select>`+
-      `<input type="number" inputmode="numeric" enterkeyhint="next" min="0" step="1" aria-label="Number of ${esc(v.type||'vehicles')}" data-vq="${d.id}" data-vi="${i}" value="${esc(v.qty)}">`+
-      `<input type="number" inputmode="decimal" enterkeyhint="next" min="0" step="any" aria-label="${esc(v.type||'Vehicle')} hours" data-vh="${d.id}" data-vi="${i}" value="${esc(v.hrs)}">`+
-      `<div class="vl" data-vl="${d.id}-${i}">0</div>`+
-      `<button class="vrm" data-vrm="${d.id}" data-vi="${i}" title="Remove vehicle" aria-label="Remove ${esc(v.type||'vehicle')}">&times;</button></div>`}).join('')+`</div>`;
+function listHtml(d,l){
+  const L=LISTS[l],items=d[l];
+  if(d.type==='con'||!items.length)return '';
+  return `<div class="vehs"><div class="vh"><span>${L.name}</span><span>No.</span><span>${L.noHours?'':'Hrs'}</span><span>${L.noHours?'':'Total'}</span><span></span></div>`+items.map((v,i)=>{
+    const opts=['',...L.opts,...(!v.type||L.opts.includes(v.type)?[]:[v.type])];
+    const at=`data-l="${l}" data-vi="${i}"`;
+    return `<div class="vr"><select data-vt="${d.id}" ${at} aria-label="${L.name} type">${opts.map(o=>`<option value="${esc(o)}" ${o===v.type?'selected':''}>${esc(o||L.pick)}</option>`).join('')}</select>`+
+      `<input type="number" inputmode="numeric" enterkeyhint="next" min="0" step="1" aria-label="Number of ${esc(v.type||L.name)}" data-vq="${d.id}" ${at} value="${esc(v.qty)}">`+
+      (L.noHours?`<div></div><div></div>`:
+      `<input type="number" inputmode="decimal" enterkeyhint="next" min="0" step="any" aria-label="${esc(v.type||L.name)} hours" data-vh="${d.id}" ${at} value="${esc(v.hrs)}">`+
+      `<div class="vl" data-vl="${l}-${d.id}-${i}">0</div>`)+
+      `<button class="vrm" data-vrm="${d.id}" ${at} title="Remove ${L.name.toLowerCase()}" aria-label="Remove ${esc(v.type||L.name.toLowerCase())}">&times;</button></div>`}).join('')+`</div>`;
 }
 function render(){
   const el=document.getElementById('days');
@@ -309,24 +325,24 @@ function render(){
       <thead><tr><th>Work</th><th>TSW</th><th>TSW hrs</th><th>GSW</th><th>GSW hrs</th><th>Total</th></tr></thead>
       <tbody>${vis(d).map(r=>rowHtml(d,r)).join('')}</tbody>
     </table></div>`}
-    ${vehHtml(d)}
+    ${LIST_ORDER.map(l=>listHtml(d,l)).join('')}
     <div class="df">
-      ${d.type==='con'?'<span></span>':`<button class="btn vadd" data-addveh="${d.id}">Add vehicle</button>`}
+      ${d.type==='con'?'<span></span>':`<span class="adds">${LIST_ORDER.map(l=>`<button class="btn vadd" data-addveh="${d.id}" data-l="${l}">${LISTS[l].add}</button>`).join(' ')}</span>`}
       <span><button class="link" data-dup="${d.id}">Duplicate day</button> <button class="link del" data-del="${d.id}">Delete day</button></span>
     </div>
   </article>`).join('')+`<button class="add" id="addDay">Add another day</button>`;
   calc();showNotes();document.querySelectorAll('[data-desc]').forEach(grow);
 }
-function vehTotals(){
-  const t={};
-  S.days.forEach(d=>{if(d.type!=='con')d.vehicles.forEach(v=>{const k=v.type||NOTYPE;t[k]=(t[k]||0)+vrt(v)})});
-  return [...VEHICLES,...Object.keys(t).filter(k=>!VEHICLES.includes(k)&&k!==NOTYPE),NOTYPE].filter(k=>k===NOTYPE?t[k]>0:k in t).map(k=>[k,t[k]]);
+function listTotals(l){
+  const t={},opts=LISTS[l].opts;
+  S.days.forEach(d=>{if(d.type!=='con')d[l].forEach(v=>{const k=v.type||NOTYPE;t[k]=(t[k]||0)+lineVal(l,v)})});
+  return [...opts,...Object.keys(t).filter(k=>!opts.includes(k)&&k!==NOTYPE),NOTYPE].filter(k=>k===NOTYPE?t[k]>0:k in t).map(k=>[k,t[k]]);
 }
 function calc(){
   let work=0,stand=0,jt=0,jg=0;
   S.days.forEach(d=>{
     if(d.type==='con')return;
-    d.vehicles.forEach((v,i)=>{const c=document.querySelector(`[data-vl="${d.id}-${i}"]`);if(c)c.textContent=f(vrt(v))});
+    LIST_ORDER.forEach(l=>d[l].forEach((v,i)=>{const c=document.querySelector(`[data-vl="${l}-${d.id}-${i}"]`);if(c)c.textContent=f(vrt(v))}));
     let day=0;
     const list=vis(d).map(r=>[r,d.rows[r.k]]);
     list.forEach(([r,v])=>{
@@ -341,9 +357,11 @@ function calc(){
   const tot=work+stand;
   const ct=document.getElementById('cTSW'),cg=document.getElementById('cGSW');if(ct){ct.textContent=f(jt);cg.textContent=f(jg)}
   sWork.textContent=f(work);sStand.textContent=f(stand);sTotal.textContent=f(tot);sPlus.textContent=f(tot*1.1);
-  const vt=vehTotals();
-  document.getElementById('vTot').hidden=!vt.length;
-  document.getElementById('vRows').innerHTML=vt.map(([k,h])=>`<div class="row"><span>${esc(k)}</span><b>${f(h)}</b></div>`).join('');
+  LIST_ORDER.forEach(l=>{
+    const L=LISTS[l],lt=listTotals(l);
+    document.getElementById(L.box).hidden=!lt.length;
+    document.getElementById(L.rows).innerHTML=lt.map(([k,h])=>`<div class="row"><span>${esc(k)}</span><b>${f(h)}</b></div>`).join('');
+  });
   return {work,stand,tot,plus:tot*1.1};
 }
 function ask(msg,ok){
@@ -363,8 +381,8 @@ const toast=m=>{const t=document.getElementById('toast');t.textContent=m;t.class
 document.addEventListener('input',e=>{
   const t=e.target;
   if(t.dataset.k){if(parseFloat(t.value)<0)t.value='';const d=find(t.dataset.d);d.rows[t.dataset.k][t.dataset.i]=t.value;calc();save()}
-  else if(t.dataset.vq){if(parseFloat(t.value)<0)t.value='';find(t.dataset.vq).vehicles[t.dataset.vi].qty=t.value;calc();save()}
-  else if(t.dataset.vh){if(parseFloat(t.value)<0)t.value='';find(t.dataset.vh).vehicles[t.dataset.vi].hrs=t.value;calc();save()}
+  else if(t.dataset.vq){if(parseFloat(t.value)<0)t.value='';find(t.dataset.vq)[t.dataset.l][t.dataset.vi].qty=t.value;calc();save()}
+  else if(t.dataset.vh){if(parseFloat(t.value)<0)t.value='';find(t.dataset.vh)[t.dataset.l][t.dataset.vi].hrs=t.value;calc();save()}
   else if(t.dataset.label){find(t.dataset.label).label=t.value;save()}
   else if(t.dataset.desc){find(t.dataset.desc).desc=t.value;grow(t);save()}
   else if(t.id==='title'){S.title=t.value;save()}
@@ -373,7 +391,7 @@ document.addEventListener('input',e=>{
   else if(t.id==='idate'){INFO.date=t.value;INFO.manual=!!t.value;saveInfo();setDirty(true)}
 });
 document.addEventListener('change',e=>{
-  if(e.target.dataset.vt){const v=find(e.target.dataset.vt).vehicles[e.target.dataset.vi];const{vt,vi}=e.target.dataset;v.type=e.target.value;render();save();const g=document.querySelector(`[data-vt="${vt}"][data-vi="${vi}"]`);if(g)g.focus();return}
+  if(e.target.dataset.vt){const{vt,vi,l}=e.target.dataset;find(vt)[l][vi].type=e.target.value;render();save();const g=document.querySelector(`[data-vt="${vt}"][data-l="${l}"][data-vi="${vi}"]`);if(g)g.focus();return}
   const mid=e.target.dataset.modeFor;
   if(mid){const d=find(mid);d.mode=e.target.value;if(d.mode==='prep')d.type='non';render();save();return}
   const id=e.target.dataset.typeFor;
@@ -382,9 +400,9 @@ document.addEventListener('change',e=>{
 document.addEventListener('click',e=>{
   const t=e.target, ds=t.dataset;
   if(t.id==='addDay'){S.days.push(blank());render();save()}
-  else if(ds.addveh){const d=find(ds.addveh);d.vehicles.push({type:'',qty:'1',hrs:''});render();save();
-    const a=document.querySelectorAll(`[data-vt="${d.id}"]`);if(a.length)a[a.length-1].focus()}
-  else if(ds.vrm){find(ds.vrm).vehicles.splice(+ds.vi,1);render();save()}
+  else if(ds.addveh){const d=find(ds.addveh);d[ds.l].push({type:'',qty:'1',hrs:''});render();save();
+    const a=document.querySelectorAll(`[data-vt="${d.id}"][data-l="${ds.l}"]`);if(a.length)a[a.length-1].focus()}
+  else if(ds.vrm){find(ds.vrm)[ds.l].splice(+ds.vi,1);render();save()}
   else if(ds.copy){const d=find(ds.copy);d.rows[ds.key]=[...d.rows.day];render();save()}
   else if(ds.dup){
     const i=S.days.findIndex(d=>d.id==ds.dup);if(i<0)return;
@@ -430,12 +448,11 @@ document.getElementById('copy').onclick=()=>{
     out+=`${d.label||'Day '+(i+1)} (${MODES[d.mode].l}, ${TYPES[d.type]})${d.desc?': '+d.desc:''}\n`;
     rows.forEach(([x,v])=>{out+=`  ${x.l}: ${n(v[0])} TSW x ${n(v[2])} hrs + ${n(v[1])} GSW x ${n(v[3])} hrs = ${f(rt(v))}\n`});
     out+=`  Total day: ${f(rows.reduce((a,[,v])=>a+rt(v),0))}\n`;
-    d.vehicles.forEach(v=>{out+=`  ${v.type||NOTYPE}: ${n(v.qty)} x ${n(v.hrs)} hrs = ${f(vrt(v))}\n`});
+    LIST_ORDER.forEach(l=>d[l].forEach(v=>{out+=LISTS[l].noHours?`  ${v.type||NOTYPE}: ${n(v.qty)}\n`:`  ${v.type||NOTYPE}: ${n(v.qty)} x ${n(v.hrs)} hrs = ${f(vrt(v))}\n`}));
     out+='\n';
   });
   out+=`Work hrs: ${f(r.work)}\nStand down hrs: ${f(r.stand)}\nTotal: ${f(r.tot)}\nPlus 10%: ${f(r.plus)}`;
-  const vt=vehTotals();
-  if(vt.length)out+='\n\nVehicle hours:\n'+vt.map(([k,h])=>`  ${k}: ${f(h)}`).join('\n');
+  LIST_ORDER.forEach(l=>{const lt=listTotals(l);if(lt.length)out+=`\n\n${LISTS[l].heading}:\n`+lt.map(([k,h])=>`  ${k}: ${f(h)}`).join('\n')});
   if((S.notes||'').trim())out+=`\n\nNotes:\n${S.notes.trim()}`;
   if(INFO.name||INFO.date)out+=`\n\nPrepared by: ${INFO.name}${INFO.date?'  Date: '+INFO.date.split('-').reverse().join('/'):''}`;
   (navigator.clipboard?navigator.clipboard.writeText(out):Promise.reject()).then(()=>toast('Summary copied'),()=>toast('Copy not available in this browser'));
@@ -514,8 +531,7 @@ document.getElementById('file').onchange=e=>{
     try{
       let txt=rd.result;
       if(/\.html?$/i.test(fl.name))txt=new DOMParser().parseFromString(txt,'text/html').getElementById('saved-data').textContent;
-      const d=JSON.parse(txt);S=fromData(d);if(d.info){setInfo(d.info);saveInfo();showInfo()}
-      document.getElementById('title').value=S.title;render();save();setDirty(false);track('open file',{fileType:/\.pdf$/i.test(fl.name)?'pdf':'html'});toast('Opened '+fl.name);
+      applyJob(JSON.parse(txt),fl.name);
     }catch(err){toast('That file could not be opened. Choose a job saved from this app.')}
   };
   rd.readAsText(fl);
@@ -580,17 +596,18 @@ document.addEventListener('keydown',e=>{
   const g=e.target.dataset&&e.target.dataset.grip;
   if(g&&(e.key==='ArrowUp'||e.key==='ArrowDown')){e.preventDefault();moveDay(g,e.key==='ArrowUp'?-1:1)}
 });
-/* Anonymous usage log. Sends counts and totals only: no names, titles, descriptions, notes or device IDs. */
+/* Anonymous usage log. Sends counts and totals only: no names, titles, descriptions or notes.
+   It also sends two random codes (below) so the sheet can count people and link an open to its saves. */
 const TRACK_URL='https://script.google.com/macros/s/AKfycbwbF5ge_1rZsiCEngjSz5dsB8lBGRK9bLZZfrppkqAbxpz48mjWrVHXkxYdp6PsiCNq1w/exec';
 const TKEY='fshb.track';
-/* New random code each time the form is opened (not saved anywhere), so an open can be linked to its saves and prints. */
 /* Random code remembered by this browser so the sheet can count different users. Never linked to a name. */
 const UID=(()=>{try{let u=localStorage.getItem('fshb.uid');if(!u){u='u'+Math.random().toString(36).slice(2,10);localStorage.setItem('fshb.uid',u)}return u}catch(e){return ''}})();
+/* New random code each time the form is opened (not saved anywhere), so an open can be linked to its saves and prints. */
 const SESSION=Math.random().toString(36).slice(2,10)+Date.now().toString(36).slice(-4);
 function usage(ev,extra){
   const o={event:ev,session:SESSION,user:UID,clientTime:new Date().toISOString(),savedCopy:EMB?'yes':'no',days:S.days.length,
     outageDays:0,nonOutageDays:0,contractorDays:0,prepDays:0,dayWorkDays:0,nightWorkDays:0,
-    daysWithDescription:0,hasNotes:(S.notes||'').trim()?'yes':'no',rowsUsingGSW:0,vehicleRows:0};
+    daysWithDescription:0,hasNotes:(S.notes||'').trim()?'yes':'no',rowsUsingGSW:0,vehicleRows:0,resourceRows:0};
   S.days.forEach(d=>{
     o[{outage:'outageDays',non:'nonOutageDays',con:'contractorDays'}[d.type]]++;
     if((d.desc||'').trim())o.daysWithDescription++;
@@ -598,10 +615,11 @@ function usage(ev,extra){
     o[{prep:'prepDays',day:'dayWorkDays',night:'nightWorkDays'}[d.mode]||'dayWorkDays']++;
     vis(d).forEach(r=>{if(n(d.rows[r.k][1])>0)o.rowsUsingGSW++});
     o.vehicleRows+=d.vehicles.length;
+    o.resourceRows+=d.resources.length;
   });
   const r=calc();
   Object.assign(o,{workHrs:+r.work.toFixed(2),standDownHrs:+r.stand.toFixed(2),totalHrs:+r.tot.toFixed(2),plus10Hrs:+r.plus.toFixed(2)});
-  vehTotals().forEach(([k,h])=>{o['veh '+k]=+h.toFixed(2)});
+  LIST_ORDER.forEach(l=>listTotals(l).forEach(([k,h])=>{o[LISTS[l].log+k]=+h.toFixed(2)}));
   return Object.assign(o,extra||{});
 }
 function tq(){try{return JSON.parse(localStorage.getItem(TKEY))||[]}catch(e){return []}}
